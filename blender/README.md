@@ -42,3 +42,25 @@ These are actual intermediate renders from the generated scene (not concept art)
 ![Close combat, frame 1760](previews/combat.jpg)
 
 ![Split beam, frame 4321](previews/beam.jpg)
+
+## Production pass 03 — anime look development
+
+The review branch adds original shaped loft meshes, layered swept hair, angular facial details, fitted cloth, richer armour, tapered limbs and rounded joints. Its Cycles-compatible toon BSDF, optional Freestyle outline (`--outline` build flag), sky gradient, celestial discs, improved moonlight, deflection sparks, hot energy cores and compositor glow are intermediate cartoon look-development, not hand-drawn anime or a finished rig. The reference dimensions, camera, four segments, and 7200-frame timeline remain unchanged. The antagonist is still an original armoured stand-in. The body pieces are still individually animated rigid meshes; facial expressions, skinned deformation, real contact choreography and secondary motion remain work in progress.
+
+### Local human-in-the-loop review
+
+```bash
+BLENDER=/Applications/Blender.app/Contents/MacOS/Blender
+"$BLENDER" -b -P blender/build.py -- --output blender/energy-severer.blend
+"$BLENDER" -b blender/energy-severer.blend -P blender/verify.py
+"$BLENDER" -b blender/energy-severer.blend -P blender/review.py -- --output renders/review --frames 1760,4321,6400 --percent 45 --samples 40
+open renders/review
+```
+
+The review renderer writes PNGs and a JSON index under the ignored `renders/` directory. It also supports custom frame lists, size and sample settings. Read the repository's `AGENTS.md` for project boundaries and approval workflow. Do not add personal photographs to the public repository; retain them locally and share only when explicitly approved.
+
+Actual phase 03 review renders:
+
+- [Daylight combat — frame 1760](previews/phase3/frame-1760.jpg)
+- [Twilight beam — frame 4321](previews/phase3/frame-4321.jpg)
+- [Moonlit combat — frame 6400](previews/phase3/frame-6400.jpg)
