@@ -6,10 +6,13 @@ from pathlib import Path
 from mathutils import Vector
 from math import sin, cos, pi, atan2
 HERE=Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE))
+from anime_shapes import loft, limb, lock, panel
 p=argparse.ArgumentParser()
 p.add_argument('--output',default=str(HERE/'energy-severer.blend'))
 p.add_argument('--stride',type=int,default=6)
 p.add_argument('--preview',type=int,default=None,help='1-indexed frame to render after saving')
+p.add_argument('--outline',action='store_true',help='Enable optional ink silhouettes (slower renders)')
 p.add_argument('--preview-output',default='/tmp/energy-severer-preview.png')
 args=p.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])
 data=json.loads(subprocess.check_output(['node',str(HERE/'export_timeline.js'),str(args.stride)]))
@@ -18,17 +21,35 @@ scene=bpy.context.scene
 scene.frame_start=1; scene.frame_end=data['total']; scene.render.fps=data['fps']; scene.render.resolution_x=1920; scene.render.resolution_y=1080; scene.render.resolution_percentage=100
 scene.render.engine='CYCLES'; scene.cycles.samples=32; scene.cycles.use_denoising=False
 scene.view_settings.view_transform='AgX'
+# Optional Freestyle silhouettes, with portable Cycles-compatible toon shading.
+if args.outline:
+    scene.render.use_freestyle=True
+    scene.render.line_thickness=0.65
+scene.use_nodes=True
+cn=scene.node_tree.nodes;cn.clear()
+rl=cn.new('CompositorNodeRLayers');gl=cn.new('CompositorNodeGlare');gl.glare_type='FOG_GLOW';gl.quality='MEDIUM'
+outnode=cn.new('CompositorNodeComposite');scene.node_tree.links.new(rl.outputs['Image'],gl.inputs['Image']);scene.node_tree.links.new(gl.outputs['Image'],outnode.inputs['Image'])
+
 def col(name,rgb,metal=0,rough=.65,emit=0):
     m=bpy.data.materials.new(name); m.diffuse_color=(*rgb,1); m.use_nodes=True
     b=m.node_tree.nodes.get('Principled BSDF'); b.inputs['Base Color'].default_value=(*rgb,1); b.inputs['Metallic'].default_value=metal; b.inputs['Roughness'].default_value=rough
     if emit: b.inputs['Emission Color'].default_value=(*rgb,1); b.inputs['Emission Strength'].default_value=emit
     return m
+def toon(name,rgb):
+    m=bpy.data.materials.new(name);m.diffuse_color=(*rgb,1);m.use_nodes=True
+    n=m.node_tree.nodes;n.clear();o=n.new('ShaderNodeOutputMaterial');b=n.new('ShaderNodeBsdfToon')
+    b.component='DIFFUSE';b.inputs['Color'].default_value=(*rgb,1);b.inputs['Size'].default_value=.65;b.inputs['Smooth'].default_value=.12
+    m.node_tree.links.new(b.outputs[0],o.inputs['Surface']);return m
 stone=col('Slate limestone',(.32,.34,.29)); grass=col('Olive grassland',(.085,.14,.045)); grass2=col('Grass tips',(.19,.25,.075)); stone_dark=col('Fractured edges',(.21,.23,.20))
 black=col('Obsidian coat',(.025,.037,.055)); blue=col('Deep indigo cloth',(.055,.115,.20)); trim=col('Aged bronze',(.45,.28,.09),.65); skin=col('Warm skin',(.43,.24,.15)); hair=col('Dark hair',(.023,.016,.019)); steel=col('Moonsteel',(.50,.66,.72),.8,.22); white=col('Eye highlight',(.85,.88,.84)); green=col('Challenger carapace',(.17,.28,.12),.2); amber=col('Copper armour',(.38,.18,.06),.35); bone=col('Pale armour',(.40,.47,.32)); dark=col('Armour joints',(.045,.06,.045)); glow=col('Teal energy core',(.025,.75,.55),emit=8); slash=col('Blade edge light',(.26,.65,1),emit=4)
+black=toon('Ink black coat',(.037,.065,.10));blue=toon('Indigo fabric',(.08,.19,.32));skin=toon('Warm skin cel',(.58,.32,.20));hair=toon('Ink dark hair',(.035,.024,.035))
+green=toon('Jade carapace',(.16,.32,.24));amber=toon('Copper plates',(.55,.25,.09));bone=toon('Pale ivory face',(.47,.55,.43));dark=toon('Dark woven armour',(.065,.09,.08))
+hair_light=toon('Hair light streak',(.085,.055,.070));cloth_light=toon('Indigo seams',(.19,.31,.45));red=toon('Ember sash',(.35,.065,.04))
 def usemat(o,m): o.data.materials.append(m); return o
 def ell(name,loc,scale,m,parent=None,segments=12):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=segments,ring_count=8,radius=1,location=loc)
     o=bpy.context.object; o.name=name;o.scale=scale
+    for f in o.data.polygons:f.use_smooth=True
     if parent:o.parent=parent
     return usemat(o,m)
 def cube(name,loc,scale,m,parent=None,bevel=0):
@@ -88,39 +109,53 @@ for i in range(27):
 def character(name,h,is_hero):
     root=empty(name); body=empty(name+' / pose',root)
     main=blue if is_hero else green; joint=black if is_hero else dark
-    ell(name+' pelvis',(0,0,.49*h),(.135*h,.09*h,.095*h),joint,body)
-    ell(name+' torso',(0,.005*h,.70*h),(.17*h,.10*h,.19*h),main,body)
-    ell(name+' chest plate',(0,.073*h,.73*h),(.15*h,.045*h,.115*h),black if is_hero else amber,body)
-    cyl(name+' neck',(0,0,.84*h),.05*h,.09*h,skin if is_hero else bone,body)
-    ell(name+' head',(0,0,.90*h),(.091*h,.077*h,.10*h),skin if is_hero else bone,body,16)
-    ell(name+' nose',(0,.075*h,.9*h),(.020*h,.024*h,.026*h),skin if is_hero else bone,body)
-    for s in [-1,1]:
-        ell(name+' eye',(s*.032*h,.071*h,.922*h),(.025*h,.012*h,.010*h),white if is_hero else glow,body)
-        ell(name+' iris',(s*.032*h,.082*h,.921*h),(.008*h,.008*h,.008*h),black,body)
-        ell(name+' brow',(s*.033*h,.075*h,.94*h),(.036*h,.014*h,.009*h),hair if is_hero else dark,body)
-        ell(name+' shoulder',(s*.155*h,0,.79*h),(.076*h,.09*h,.07*h),black if is_hero else amber,body)
+    def body_loft(label,rings,mat,sides=16):
+        return loft(name+' '+label,[(z*h,x*h,y*h,rx*h,ry*h) for z,x,y,rx,ry in rings],sides,mat,body)
+    body_loft('waist and hips',[(.43,0,0,.105,.072),(.49,0,0,.132,.09),(.56,0,0,.105,.082)],joint)
+    body_loft('fitted torso',[(.51,0,0,.115,.083),(.61,0,.005,.12,.086),(.71,0,.008,.169,.105),(.79,0,0,.177,.083),(.84,0,0,.065,.054)],main)
+    cyl(name+' neck',(0,0,.835*h),.043*h,.091*h,skin if is_hero else bone,body,16)
+    body_loft('sculpted face',[(.812,0,.012,.041,.042),(.84,0,.008,.068,.058),(.885,0,0,.081,.072),(.93,0,-.006,.078,.078),(.97,0,-.007,.058,.063),(.985,0,-.008,.015,.022)],skin if is_hero else bone,20)
+    taper(name+' nose',(0,.068*h,.905*h),(0,.091*h,.872*h),.015*h,.010*h,skin if is_hero else bone,body)
+    for k in [-1,1]:
+        ell(name+' ear',(k*.079*h,-.003*h,.878*h),(.019*h,.014*h,.033*h),skin if is_hero else bone,body,16)
+        # Angular eye silhouettes and narrow, directional brows.
+        eye=ell(name+' eye shadow',(k*.033*h,.065*h,.908*h),(.029*h,.012*h,.013*h),hair if is_hero else dark,body,16);eye.rotation_euler.y=k*.14
+        ell(name+' eye',(k*.033*h,.074*h,.908*h),(.023*h,.009*h,.009*h),white if is_hero else glow,body,16)
+        ell(name+' iris',(k*.032*h,.080*h,.908*h),(.009*h,.006*h,.009*h),black,body,16)
+        brow=ell(name+' brow',(k*.034*h,.071*h,.925*h),(.031*h,.009*h,.008*h),hair if is_hero else dark,body,16);brow.rotation_euler.y=k*.20
     if is_hero:
-        ell('Swept hair crown',(0,-.012*h,.958*h),(.098*h,.083*h,.048*h),hair,body)
-        for i in range(9):
-            a=pi+i*pi/8; x=.077*h*cos(a);y=.060*h*sin(a)-.012*h
-            taper('Long hair lock', (x,y,.96*h),(x*1.25,y-.035*h,.63*h-.04*h*sin(i)),.028*h,.021*h,hair,body)
-        ell('Beard jaw',(0,.041*h,.858*h),(.076*h,.05*h,.046*h),hair,body)
-        taper('Beard taper',(0,.052*h,.86*h),(0,.072*h,.77*h),.053*h,.032*h,hair,body)
-        ell('Belt',(0,0,.54*h),(.146*h,.097*h,.028*h),trim,body)
-        for s in [-1,1]:
-            taper('Coat tail',(s*.08*h,-.045*h,.54*h),(s*.16*h,-.08*h,.26*h),.07*h,.045*h,black,body)
+        # Swept clumps around the crown and shoulder-length locks.
+        ell('Swept hair crown',(0,-.011*h,.953*h),(.086*h,.081*h,.045*h),hair,body,20)
+        for i in range(13):
+            a=pi+i*pi/12;x=.075*h*cos(a);y=.064*h*sin(a)-.015*h
+            lock('Long layered hair %02d'%i,[(x,y,.966*h),(x*1.05,y-.008*h,.92*h),(x*1.15,y-.021*h,.83*h),(x*1.25,y-.04*h,.72*h),(x*1.42,y-.06*h,(.64+.024*sin(i))*h)],.027*h,.016*h,hair_light if i in (3,9) else hair,body)
+        for i in range(5):
+            x=(-.065+i*.032)*h
+            lock('Swept front fringe',[(x,-.02*h,.982*h),(x-.013*h,.028*h,.978*h),(x-.022*h,.059*h,.956*h),(x-.03*h,.075*h,.936*h),(x-.035*h,.066*h,.919*h)],.019*h,.012*h,hair,body)
+        body_loft('shaped beard',[(.774,0,.06,.012,.018),(.81,0,.046,.044,.037),(.84,0,.042,.064,.041),(.855,0,.036,.067,.03)],hair)
+        for k in [-1,1]:
+            ell('Moustache',(k*.021*h,.075*h,.865*h),(.029*h,.013*h,.009*h),hair,body,16)
+            panel('Structured coat lapel',[(k*.045*h,.056*h,.832*h),(k*.15*h,.075*h,.765*h),(k*.078*h,.112*h,.625*h),(k*.018*h,.115*h,.71*h)],black,body)
+            panel('Long split coat',[(k*.02*h,-.095*h,.55*h),(k*.13*h,-.068*h,.55*h),(k*.21*h,-.12*h,.26*h),(k*.075*h,-.16*h,.30*h)],black,body)
+            panel('Coat edge',[(k*.12*h,-.065*h,.55*h),(k*.134*h,-.065*h,.55*h),(k*.21*h,-.119*h,.26*h),(k*.196*h,-.121*h,.265*h)],cloth_light,body)
+        body_loft('woven sash',[(.515,0,0,.128,.097),(.53,0,0,.131,.098),(.553,0,0,.123,.09)],red)
+        cube('Bronze buckle',(0,.101*h,.535*h),(.064*h,.024*h,.036*h),trim,body,bevel=.008)
     else:
-        # Original masked, armoured challenger; distinct head silhouette and no franchise geometry.
-        ell('Challenger helmet', (0,-.01*h,.955*h),(.106*h,.087*h,.045*h),green,body)
-        for s in [-1,1]:
-            ell('Visor side', (s*.074*h,.035*h,.91*h),(.033*h,.049*h,.07*h),amber,body)
-            taper('Back shell fin',(s*.115*h,-.08*h,.74*h),(s*.17*h,-.15*h,.46*h),.045*h,.04*h,green,body)
+        # Original rival: segmented jade armor and angular copper crown.
+        body_loft('carapace torso',[(.55,0,0,.115,.086),(.65,0,.015,.16,.119),(.76,0,.006,.195,.10),(.82,0,0,.10,.058)],green)
+        for k in [-1,1]:
+            panel('Angular breastplate',[(k*.012*h,.117*h,.75*h),(k*.16*h,.09*h,.77*h),(k*.15*h,.105*h,.68*h),(k*.03*h,.13*h,.64*h)],amber,body)
+            lock('Crown ridge',[(k*.065*h,-.025*h,.93*h),(k*.085*h,-.015*h,.96*h),(k*.093*h,-.015*h,.98*h),(k*.105*h,-.02*h,.992*h),(k*.116*h,-.032*h,.999*h)],.023*h,.024*h,green,body)
+            panel('Rear armour blade',[(k*.11*h,-.09*h,.77*h),(k*.19*h,-.10*h,.71*h),(k*.23*h,-.19*h,.42*h),(k*.12*h,-.11*h,.5*h)],green,body)
     parts={}
-    for s in [-1,1]:
-        for limb,r,m in [('upper arm',.047,main),('forearm',.04,joint),('thigh',.071,joint),('shin',.055,main)]:
-            parts[s,limb]=cyl(name+' '+str(s)+' '+limb,(0,0,0),r*h,1,m,body,12)
-        parts[s,'hand']=ell(name+' gauntlet',(0,0,0),(.044*h,.052*h,.048*h),joint,body)
-        parts[s,'foot']=ell(name+' boot',(0,0,0),(.064*h,.10*h,.043*h),joint,body)
+    for k in [-1,1]:
+        for part,r,m in [('upper arm',.054,main),('forearm',.045,joint),('thigh',.075,joint),('shin',.057,main)]:
+            parts[k,part]=limb(name+' '+str(k)+' '+part,r*h,m,body,.73)
+        # Rounded joint volumes hide tiny seam gaps while the limb animation remains editable.
+        for j,r,m in [('shoulder',.054,main),('elbow',.044,joint),('knee',.050,joint)]:
+            parts[k,j]=ell(name+' '+str(k)+' '+j,(0,0,0),(r*h,r*h,r*h),m,body,16)
+        parts[k,'hand']=ell(name+' wrapped fist',(0,0,0),(.041*h,.052*h,.039*h),joint,body,16)
+        parts[k,'foot']=ell(name+' boot',(0,0,0),(.055*h,.107*h,.043*h),joint,body,16)
     sword=None
     if is_hero:
         sword=empty('Energy Severer sword pivot',body)
@@ -137,10 +172,10 @@ def pose(char,s,fr,is_hero):
     d=other-base;root.location=base; yaw=atan2(-d.x,d.y); prev=root.rotation_euler.z
     if fr>1:yaw=prev+((yaw-prev+pi)%(2*pi)-pi)
     root.rotation_euler.z=yaw;root.keyframe_insert('location',frame=fr);root.keyframe_insert('rotation_euler',frame=fr)
-    event=s['event'][2] if s.get('event') else '';u=s['phase'];active=event in ('melee','air','finish');beat=sin(u*12*pi) if active else 0
+    event=s['event'][2] if s.get('event') else '';u=s['phase'];active=event in ('melee','air','finish');beat=sin(u*12*pi)*sin(pi*u)**.5 if active else 0
     if is_hero and s['t']<39:beat=.7*sin(s['t']*2*pi*.46)*(1-min(1,max(0,(s['t']-34)/5)))
     down=0 if is_hero else s['down']
-    body.rotation_euler.x=-1.22*down;body.location.z=.12*h*down;body.keyframe_insert('rotation_euler',frame=fr);body.keyframe_insert('location',frame=fr)
+    body.rotation_euler.x=-1.22*down-.05*beat;body.rotation_euler.y=.075*beat;body.rotation_euler.z=.13*beat;body.location.z=.12*h*down;body.keyframe_insert('rotation_euler',frame=fr);body.keyframe_insert('location',frame=fr)
     for k in [-1,1]:
         shoulder=(k*.165*h,0,.81*h);elbow=(k*.215*h,(.09+beat*k*.06)*h,.64*h);hand=(k*.20*h,.17*h,.55*h)
         if is_hero and k==1:
@@ -148,14 +183,15 @@ def pose(char,s,fr,is_hero):
             hand=(.21*h,(.28 if ready else -.13)*h,(.55+(.15+.08*sin(u*4*pi) if block else 0))*h)
             if block:elbow=(.24*h,.15*h,.71*h)
             sword.location=hand
-            axis=Vector((sin(u*6*pi)*.45+.1,.15+sin(u*6*pi)*.4,.91)) if ready else Vector((.12,-.45,-.75))
+            sweep=sin(u*6*pi)*sin(pi*u)**.5 if block else 0
+            axis=Vector((sweep*.84+.10,.20+abs(sweep)*.45,.94-.70*abs(sweep))) if ready else Vector((.12,-.45,-.75))
             sword.rotation_mode='QUATERNION';sword.rotation_quaternion=axis.to_track_quat('Z','Y');sword.keyframe_insert('location',frame=fr);sword.keyframe_insert('rotation_quaternion',frame=fr)
         if not is_hero and (event in ('charge','blast','beam','cut') or active):
             hand=(k*.15*h,(.36+beat*.1)*h,(.70+sin(u*3)*.05)*h)
-        hip=(k*.085*h,0,.49*h);knee=(k*.095*h,(.08+beat*k*.12)*h,.265*h);foot=(k*.10*h,-beat*k*.14*h,.045*h)
+        hip=(k*.085*h,0,.49*h);knee=(k*.115*h,(.045+k*.05+beat*k*.10)*h,.265*h);foot=(k*.12*h,(k*.085-beat*k*.13)*h,(.045+.04*max(0,beat*k))*h)
         for limb,a,b in [('upper arm',shoulder,elbow),('forearm',elbow,hand),('thigh',hip,knee),('shin',knee,foot)]:link_pose(parts[k,limb],a,b,fr)
-        for obj,loc in [(parts[k,'hand'],hand),(parts[k,'foot'],foot)]:obj.location=loc;obj.keyframe_insert('location',frame=fr)
-    if is_hero:return base + root.rotation_euler.to_matrix() @ (Vector(sword.location)+sword.rotation_quaternion @ Vector((0,0,.42)))
+        for obj,loc in [(parts[k,'hand'],hand),(parts[k,'foot'],foot),(parts[k,'shoulder'],shoulder),(parts[k,'elbow'],elbow),(parts[k,'knee'],knee)]:obj.location=loc;obj.keyframe_insert('location',frame=fr)
+    if is_hero:return base + root.rotation_euler.to_matrix() @ (Vector(body.location)+body.rotation_euler.to_matrix() @ (Vector(sword.location)+sword.rotation_quaternion @ Vector((0,0,.42))))
 # Camera, animated lights, energy effects.
 camera_data=bpy.data.cameras.new('36 mm sensor');camera_data.sensor_width=36; camera_data.clip_end=500
 camera=bpy.data.objects.new('One continuous camera',camera_data);scene.collection.objects.link(camera);scene.camera=camera
@@ -165,7 +201,18 @@ def light(name,typ,energy,color):
 sun=light('Setting sun','SUN',3,(1,.59,.28));sun.data.angle=.09
 moon=light('Moonlight','SUN',.1,(.38,.55,1));moon.rotation_euler=(.9,-.7,2);moon.data.angle=.05
 world_data=bpy.data.worlds.new('Dusk sky');scene.world=world_data;world_data.use_nodes=True;bg=world_data.node_tree.nodes.get('Background')
+wn=world_data.node_tree.nodes;wl=world_data.node_tree.links
+tc=wn.new('ShaderNodeTexCoord');sep=wn.new('ShaderNodeSeparateXYZ');ab=wn.new('ShaderNodeMath');ab.operation='ABSOLUTE'
+mult=wn.new('ShaderNodeMath');mult.operation='MULTIPLY';mult.inputs[1].default_value=2.1;mult.use_clamp=True
+sky=wn.new('ShaderNodeMixRGB');sky.blend_type='MIX';wl.new(tc.outputs['Normal'],sep.inputs[0]);wl.new(sep.outputs['Z'],ab.inputs[0]);wl.new(ab.outputs[0],mult.inputs[0]);wl.new(mult.outputs[0],sky.inputs[0]);wl.new(sky.outputs[0],bg.inputs['Color'])
+sun_disc=ell('Sun disc',(-55,-110,15),(3.4,3.4,3.4),col('Sun disc glow',(1,.50,.12),emit=5),segments=32)
+moon_disc=ell('Moon disc',(80,110,30),(2.4,2.4,2.4),col('Moon disc glow',(.65,.79,1),emit=2),segments=32)
+moon_em=moon_disc.data.materials[0].node_tree.nodes.get('Principled BSDF').inputs['Emission Strength']
+sun_em=sun_disc.data.materials[0].node_tree.nodes.get('Principled BSDF').inputs['Emission Strength']
+
 beams=[cyl('Energy beam '+str(i),(0,0,0),1,1,glow,verts=12) for i in range(3)]
+cores=[cyl('White hot beam core '+str(i),(0,0,0),1,1,col('Energy white '+str(i),(.65,1,.91),emit=18),verts=12) for i in range(3)]
+sparks=[cyl('Energy deflection spark '+str(i),(0,0,0),1,1,slash,verts=6) for i in range(10)]
 energy=ell('Charge sphere',(0,0,0),(.00001,)*3,glow,segments=16)
 def beam(o,a,b,r,fr):
     link_pose(o,a,b,fr=None);o.scale.x=o.scale.y=r
@@ -177,10 +224,16 @@ for s in data['frames']:
     camera.rotation_quaternion=q;camera.data.lens=s['lens']
     camera.keyframe_insert('location',frame=fr);camera.keyframe_insert('rotation_quaternion',frame=fr);camera.data.keyframe_insert('lens',frame=fr)
     tip=pose(hero,s,fr,True);pose(rival,s,fr,False)
-    day=s['sunlight'];sun.rotation_euler=(1.16+(.39*(1-day)),-.62,-.38);sun.data.energy=3.0*day;moon.data.energy=.68*(1-day)
+    day=s['sunlight'];sun.rotation_euler=(1.16+(.39*(1-day)),-.62,-.38);sun.data.energy=3.0*day;moon.data.energy=1.48*(1-day)
     sun.keyframe_insert('rotation_euler',frame=fr);sun.data.keyframe_insert('energy',frame=fr);moon.data.keyframe_insert('energy',frame=fr)
-    bg.inputs['Color'].default_value=(.015+.30*day,.035+.19*day,.095+.13*day,1);bg.inputs['Strength'].default_value=.20+.37*day
-    bg.inputs['Color'].keyframe_insert('default_value',frame=fr);bg.inputs['Strength'].keyframe_insert('default_value',frame=fr)
+    sky.inputs[1].default_value=(.055+.69*day,.082+.27*day,.15+.04*day,1)
+    sky.inputs[2].default_value=(.012+.12*day,.034+.24*day,.091+.33*day,1)
+    bg.inputs['Strength'].default_value=.37+.28*day
+    for i in (1,2):sky.inputs[i].keyframe_insert('default_value',frame=fr)
+    bg.inputs['Strength'].keyframe_insert('default_value',frame=fr)
+    sun_disc.location.z=15-27*min(1,t/228);sun_disc.keyframe_insert('location',frame=fr)
+    sun_em.default_value=5*day;sun_em.keyframe_insert('default_value',frame=fr)
+    moon_em.default_value=.03+2.6*(1-day);moon_em.keyframe_insert('default_value',frame=fr)
     event=s['event'][2] if s.get('event') else '';u=s['phase'];a=world(s['rival'])+Vector((0,0,1.45));b=tip;d=(b-a).normalized();side=d.cross(Vector((0,0,1))).normalized()
     for i,o in enumerate(beams):
         if event=='beam':
@@ -189,6 +242,15 @@ for s in data['frames']:
             else:hidden(o,fr)
         elif event in ('blast','cut') and i==0:
             phase=u if event=='blast' else (3*u)%1;z=a.lerp(b,min(1,phase/.75));beam(o,z-d*.85,z,.13,fr)
+        else:hidden(o,fr)
+    for i,o in enumerate(cores):
+        src=beams[i];o.location=src.location;o.rotation_mode='QUATERNION';o.rotation_quaternion=src.rotation_quaternion;o.scale=(src.scale.x*.50,src.scale.y*.50,src.scale.z*1.005)
+        for prop in ('location','rotation_quaternion','scale'):o.keyframe_insert(prop,frame=fr)
+    for i,o in enumerate(sparks):
+        phase=(u*5+i*.117)%1
+        if event in ('cut','beam','blast','finish') and (event=='beam' or u>.6):
+            ang=i*2*pi/10+u*3;vec=(side*cos(ang)+Vector((0,0,1))*sin(ang)+d*.2).normalized()
+            start=b+vec*(.12+phase*1.3);beam(o,start,start+vec*(.18+.28*(1-phase)),.013*(1-phase)+.003,fr)
         else:hidden(o,fr)
     energy.location=a;scale=(.25+.33*u if event=='charge' else .00001);energy.scale=(scale,)*3;energy.keyframe_insert('location',frame=fr);energy.keyframe_insert('scale',frame=fr)
 # Linear interpolation between exact deterministic samples; no cut markers.
