@@ -45,3 +45,7 @@ Tests check 7,200 sample frames, shot allocation, bounds, camera clearance from 
 2. Replace placeholders with original or properly licensed assets and a rigged player likeness.
 3. Refine combat choreography, collisions, energy effects and environmental destruction.
 4. Render final 24 fps frames, composite, and add original sound design.
+
+## Blender production pass
+
+The next-stage reproducible stylized 3D scene is in [blender/](blender/README.md). The browser previs is unchanged. Build the scene locally with Blender and Node.js to inspect or edit the animation.
